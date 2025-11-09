@@ -18,7 +18,8 @@ sim.data <- function(n, # sample size
     if (length(form.C)==0) form.C <- function(L0, L.prev, A.prev, A0) -3.95-(K>30 & K<60)*3+(K>75)*1+(K>40)*5-0.4*K^{2/3}-0.24*(K>2 & K<=4)-0.4*(K>4 & K<=9)-(K>9)*0.4*K^{1/5}+0.2*(K>25)*K^{1/4}+0.1*L0+0.2*(A0==1)+0.9*(A0==2)+2.15*L.prev
     if (length(form.L)==0) form.L <- function(L0, L.prev, A.prev, A0) 0.5-0.4*A0+0.15*L0-0.25*(A.prev==1)+0.4*L.prev
     if (length(form.A0)==0) form.A0 <- function(L0) cbind(-0.1+0.25*L0)
-    if (length(form.A)==0) form.A <- function(L0, L.prev, A.prev, A0) cbind(-2.1+(1-A0)*1.7+(1-A.prev)*1.8-A.prev*1.7+L.prev*2.1)
+    # Treatment initiation: once A=1, it stays at 1
+    if (length(form.A)==0) form.A <- function(L0, L.prev, A.prev, A0, N.A.prev) cbind(-2.1+(1-A0)*1.7+(1-A.prev)*1.8-A.prev*1.7+L.prev*2.1 + 10*(N.A.prev>=1))
     if (length(form.Y)==0) {
         form.Y <- function(L0, L.prev, A.prev, A0, dN.A.prev){-1.1- 0.33*K/3*(K>2 & K<=4)-0.25*K^{2/3}-0.25*(K>4 & K<=9)- (K>25 & K<45)*0.3*K^{1/5}- (K>75)*0.31+(K>85)*0.2- (K>25 & K<75)*0.5*K^{1/5}+0.6*(K>25)*K^{1/4} - 0.25*A.prev + 0.4*L.prev - 0.25*A0 + 0.35*L.prev*A0 + (K>75)*0.1*A0+(K>85)*0.01*A0}
     }
@@ -54,6 +55,7 @@ sim.data <- function(n, # sample size
     L.prev <- rep(0, n)
     Y.prev <- rep(0, n)
     C.prev <- rep(0, n)
+    N.A.prev <- as.integer(A0 >= 1)  # Track if treatment has been initiated
 
 
     dt <- data.table(id=1:n, L0=L0, A0=A0)
@@ -69,16 +71,22 @@ sim.data <- function(n, # sample size
         dN.L1 <- rexpit(form.dN.L(L0, dN.L.prev, L.prev, A.prev))
         L1 <- dN.L1*rexpit(form.L(L0, L.prev, A.prev, A0))+(1-dN.L1)*L.prev
 
-        #-- generate treatment: 
+        #-- generate treatment:
 
         dN.A1 <- rexpit(form.dN.A(L0, dN.A.prev, L.prev, A.prev))
 
-        A1 <- rmulti(plogis(form.A(L0, L.prev, A.prev, A0)))
-        
+        A1 <- rmulti(plogis(form.A(L0, L.prev, A.prev, A0, N.A.prev)))
+
         if (length(intervention.A)>0){
             A1 <- rmulti(plogis(intervention.A(L0, A0, L.prev, A.prev, A1)))
         }
         A1 <- dN.A1*A1 + (1-dN.A1)*A.prev
+
+        # Treatment initiation: once A=1, it stays at 1
+        A1 <- pmax(A1, A.prev)
+
+        # Update treatment initiation counter
+        N.A1 <- N.A.prev + as.integer(A.prev == 0 & A1 >= 1)
 
         
         #-- generate censoring: 
@@ -89,15 +97,16 @@ sim.data <- function(n, # sample size
             C1 <- rep(0, n)
         }
 
-        dt.tmp <- data.table(Y1, dN.L1, L1, dN.A1, A1, C1)
-        names(dt.tmp) <- paste0(c("Y", "dN.L", "L", "dN.A", "A", "C"), k)
-        
+        dt.tmp <- data.table(Y1, dN.L1, L1, dN.A1, A1, N.A1, C1)
+        names(dt.tmp) <- paste0(c("Y", "dN.L", "L", "dN.A", "A", "N.A", "C"), k)
+
         dN.A.prev <- dN.A1
         A.prev <- A1
         dN.L.prev <- dN.L1
         L.prev <- L1
         Y.prev <- Y1
         C.prev <- C1
+        N.A.prev <- N.A1
         
         dt <- cbind(dt, dt.tmp)
 
